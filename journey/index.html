@@ -3519,7 +3519,13 @@ dust.sort((a,b)=>a.x-b.x);
 const path7=one('#path'),surface=document.createElement('canvas'),brush=surface.getContext('2d');
 path7.style.cssText='width:'+roadLength+'px;height:1000px;visibility:hidden';stage.insertBefore(surface,world);surface.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';let wake=305,lastDraw=0,lastX=0;
 // Rotate the cross-section around the road, preserving the display-grid projection.
-for(const n of dust){n.depth=(n.z-.5)*(13+35*Math.sin(n.x*.00649)**2);n.passed=-10;n.ax=n.x;n.ay=n.y}
+for(const n of dust){
+ const direction=rnd7()*TAU,distance=24+96*rnd7()**1.3;
+ n.fromX=Math.cos(direction)*distance;
+ n.fromY=Math.sin(direction)*distance;
+ n.delay=rnd7()*.08;
+ n.depth=(n.z-.5)*(13+35*Math.sin(n.x*.00649)**2);n.passed=-10;n.ax=n.x;n.ay=n.y;
+}
 let previousX=305;
 const nodeHeights=marks.map(()=>0);
 function paintRoad(x,z,s,ox,oy,light,unfold,dim,fade,now,uMask){
@@ -3530,8 +3536,14 @@ function paintRoad(x,z,s,ox,oy,light,unfold,dim,fade,now,uMask){
  const wave=u=>3.2*Math.sin(.013*u-t*.79)+1.9*Math.sin(.022*u+t*.53);
  brush.clearRect(0,0,W,H);wake+=(x-wake)*.21;const center=x+Math.max(-18,Math.min(18,wake-x));
  const palette=ink.map((v,i)=>'rgb('+[1,3,5].map(j=>mix(parseInt(v.slice(j,j+2),16),parseInt(lit[i].slice(j,j+2),16),light)).join(',')+')');
- const edge=mix(Math.max(0,px),Math.min(W,px+roadLength*scale)+36,unfold);
- for(const n of dust){if(n.x*scale+px>edge+60)break;if(n.x*scale+px< -60)continue;
+ const gathering=!reduced&&unfold<1;
+ const start=Math.max(0,px),span=Math.max(1,Math.min(W,px+roadLength*scale)-start);
+ const limit=gathering?start+span*Math.min(1,unfold/.52):W;
+ for(const n of dust){
+ const homeX=n.x*scale+px;
+ if(homeX>limit+60)break;if(homeX< -60)continue;
+ const progress=gathering?clamp((unfold-.52*clamp((homeX-start)/span)-n.delay)/.4):1;
+ if(!progress)continue;
  const dx=n.x-center,force=ease(1-Math.abs(dx)/126);
  if(!reduced&&previousX!==x&&Math.abs(previousX-x)<230&&(previousX-n.x)*(x-n.x)<=0)n.passed=t;
  const age=t-n.passed,trail=Math.exp(-age*1.62),accent=force+.78*trail;
@@ -3543,7 +3555,17 @@ function paintRoad(x,z,s,ox,oy,light,unfold,dim,fade,now,uMask){
  n.ax=ax;n.ay=ay;
  const coverage=ease((.09+scale*.98+force*.45-n.g)/.085);if(!coverage)continue;
  const radius=Math.max(.73,n.r*scale**.58*(1+.2*near))*(1+.19*force),alpha=1-fade*(1-ease((n.x-x+250)/204));
- brush.fillStyle=palette[n.c];brush.globalAlpha=Math.min(.95,n.a*(.94+.26*near)+force*.24)*alpha*coverage*ease((edge-px-ax*scale)/36)*(1-uMask+uMask*ease((px+ax*scale-W/2+160*s)/(118*s)));brush.beginPath();brush.arc(px+ax*scale,py+ay*scale,radius,0,TAU);brush.fill()}
+ let drawX=px+ax*scale,drawY=py+ay*scale,opacity=1,size=radius;
+ if(progress<1){
+   const remaining=1-ease(progress),offset=remaining*s,curve=(n.f-.5)*progress*1.6;
+   drawX+=offset*(n.fromX-curve*n.fromY);
+   drawY+=offset*(n.fromY+curve*n.fromX);
+   opacity=ease(progress/.22)*(1-.44*remaining);
+   size*=1+.45*remaining;
+ }
+ brush.fillStyle=palette[n.c];
+ brush.globalAlpha=Math.min(.95,n.a*(.94+.26*near)+force*.24)*alpha*coverage*opacity*(1-uMask+uMask*ease((drawX-W/2+160*s)/(118*s)));
+ brush.beginPath();brush.arc(drawX,drawY,size,0,TAU);brush.fill()}
  previousX=x;
  // The stem and its brightest particle use the same moving endpoint.
  spots.forEach((u,i)=>{const el=marks[i],v=+el.style.opacity;if(!v)return;
@@ -3568,7 +3590,7 @@ contact.onclick=async()=>{
 };
 function reaction(now,near,exit){
  const dt=Math.min(90,now-lastLook);lastLook=now;
- if(Math.abs(lastScroll-scrollY)>.5||!near||moving)stopped=now;
+ if(lastScroll!==scrollY||!near||moving)stopped=now;
  lastScroll=scrollY;
  const watch=near&&now-stopped>180&&exit<.035;
  look+=(+watch-look)*(1-Math.exp(-dt/(watch?143:58)));
@@ -3588,7 +3610,7 @@ const startButton=one('#start');
 let travelFrame=0,held=false,entering=false,lastPulse=-Infinity;
 const gestureGap=100;
 const landing=()=>Math.round(innerHeight*.93);
-const mapPosition=1.245;
+const roadStart=1.04,roadEnd=1.16,mapPosition=1.245;
 function cancelTrip(){cancelAnimationFrame(travelFrame);travelFrame=0;entering=false}
 function stopAtStart(){
   held=true;
@@ -3600,15 +3622,17 @@ function enterJourney(keyboard=false){
   held=false;
   entering=true;
   const start=performance.now(),from=scrollY;
-  const stop=landing(),mapY=innerHeight*mapPosition;
+  const stop=landing(),height=innerHeight;
 
   const lead=from<stop-1?180:0;
-  const duration=lead+1280;
+  const zoomEnd=lead+420,gatherEnd=zoomEnd+1040,duration=gatherEnd+320;
   function advance(now){
     const time=reduced?duration:now-start;
     let y;
     if(time<lead)y=mix(from,stop,ease(time/lead));
-    else y=mix(Math.max(from,stop),mapY,clamp((time-lead)/1280));
+    else if(time<zoomEnd)y=mix(Math.max(from,stop),height*roadStart,(time-lead)/(zoomEnd-lead));
+    else if(time<gatherEnd)y=height*mix(roadStart,roadEnd,(time-zoomEnd)/(gatherEnd-zoomEnd));
+    else y=height*mix(roadEnd,mapPosition,clamp((time-gatherEnd)/(duration-gatherEnd)));
     scrollTo({top:y,behavior:'instant'});
     if(time<duration)travelFrame=requestAnimationFrame(advance);
     else {
@@ -3708,7 +3732,13 @@ function introAt(q){
  });
 }
 
-let began=performance.now(),prior=0,lastT=0,pace=0;const colors=[[251,249,246],[251,249,246],[226,229,235],[48,58,80],[6,11,22]];
+let began=performance.now(),prior=794,lastT=0,pace=0;const colors=[[251,249,246],[251,249,246],[226,229,235],[48,58,80],[6,11,22]];
+let lastFrame=began,filteredScroll=scrollY,roadScroll=scrollY;
+function followScrollPosition(current,target,decay){
+ const gap=target-current;
+ if(reduced||moving||Math.abs(gap)>24||Math.abs(gap)<.001)return target;
+ return target-Math.max(-1.5,Math.min(1.5,gap*decay));
+}
 const overviewLeft=184, overviewZoom=(1220-overviewLeft)/(spots.at(-1)-794);
 const overviewRatio=.402/overviewZoom;
 const readingDistance = reduced ? 0 : .52;
@@ -3733,12 +3763,17 @@ for(const ch of chapters){
   track.append(one('.story',arrival));
   arrival.append(track);
 }
-function frame(){let time=(performance.now()-began)/1000,h=innerHeight,q=scrollY/h,u=0,dim=1;const overview=ease((q-.93)/.11),turn=ease((q-.97)/.07),unfold=ease((q-1.04)/.12),reveal=ease((q-1.16)/.07);let now=performance.now(),near=false;const endPos=clamp(1-ending.getBoundingClientRect().top/h),exit=ease((endPos-.045)/.92);
+function frame(){let time=(performance.now()-began)/1000,h=innerHeight,q=scrollY/h,u=0,dim=1;const overview=ease((q-.93)/.11),turn=ease((q-.97)/.07),unfold=clamp((q-roadStart)/(roadEnd-roadStart)),reveal=ease((q-roadEnd)/.07);let now=performance.now(),near=false;const endPos=clamp(1-ending.getBoundingClientRect().top/h),exit=ease((endPos-.045)/.92);
+const dt=Math.max(1,now-lastFrame),decay=Math.exp(-dt/36);
+lastFrame=now;
+filteredScroll=followScrollPosition(filteredScroll,scrollY,decay);
+roadScroll=followScrollPosition(roadScroll,filteredScroll,decay);
+const scrollLag=scrollY-roadScroll;
 // Hold the copy at mid-screen, but keep advancing along the road beneath it.
 let stride = 0;
 chapters.forEach((ch,i)=>{
   const arrival = one('.arrival',ch), story = one('.story',ch);
-  const distance = .03-arrival.getBoundingClientRect().top/h;
+  const distance = .03-(arrival.getBoundingClientRect().top+scrollLag)/h;
   const hold = Math.max(0,Math.min(distance,readingDistance));
   const x = distance-hold+.03;
   u += i===0 ? ease((x+.29)/.32) : ease((x+.85)/.88);
@@ -3786,7 +3821,12 @@ const pathEnd=1-ease((endPos-.16)/.48);route.style.transform='translate('+ox+'px
   el.style.setProperty('--icon-size',mix(30,38,close)+'px');
   el.style.pointerEvents=!el.disabled&&dim>.85&&+el.style.opacity>.45?'auto':'none';el.tabIndex=el.style.pointerEvents==='auto'?0:-1;el.dataset.focus=+(dist<.28)});
 paintRoad(x,z,s,ox,oy,dusk,unfold,dim*pathEnd,u<1?.88*ease((u-.08)/.23):focus*.88*(1-ease(Math.sin(b*pi)*1.35)),now,ease((u-.13)/.2)*(1-ease((u-.72)/.28)));
-const hx=mix(405,cx,overview),hy=mix(614,cy,overview),size=mix(.34,.106*(z+(.402-overviewZoom)*(1-focus))+.026,overview*(1-exit)),strength=pace=mix(pace,Math.min(1,Math.abs(x-prior)*.74)*turn*(1-exit),.32);if(pace<.002)pace=0;prior=x;walker.style.transform='translate('+(hx-400)+'px,'+(hy-1010)+'px) scale('+size+')';walker.style.opacity=dim;feet.style.transform='translate('+(hx-80)+'px,'+(hy-7)+'px) scale('+size*3.2+')';feet.style.opacity=dim*(.57+.43*overview*(1-exit));walker.style.filter='drop-shadow(1px 1px '+(5+10*dusk)+'px rgba(147,231,255,'+dusk*(.5-.31*exit)+'))';if(dim>.01&&(now-lastT>32||strength>0)){walk(time,turn*(1-ease((exit-.3)/.62)),(x-794)/23,strength,exit>.6?Math.max(.15,1-(now-arrived)*.00027):Math.max(.14,1-time*.18),gaze);lastT=now}requestAnimationFrame(frame)}
+const hx=mix(405,cx,overview),hy=mix(614,cy,overview),size=mix(.34,.106*(z+(.402-overviewZoom)*(1-focus))+.026,overview*(1-exit));
+const speed=Math.abs(x-prior)*1000/dt;
+prior=x;
+pace=mix(pace,clamp(speed/80)*turn*(1-exit),1-Math.exp(-dt/58));
+if(pace<.002)pace=0;
+walker.style.transform='translate('+(hx-400)+'px,'+(hy-1010)+'px) scale('+size+')';walker.style.opacity=dim;feet.style.transform='translate('+(hx-80)+'px,'+(hy-7)+'px) scale('+size*3.2+')';feet.style.opacity=dim*(.57+.43*overview*(1-exit));walker.style.filter='drop-shadow(1px 1px '+(5+10*dusk)+'px rgba(147,231,255,'+dusk*(.5-.31*exit)+'))';if(dim>.01&&(now-lastT>32||pace>0)){walk(time,turn*(1-ease((exit-.3)/.62)),(x-794)/23,pace,exit>.6?Math.max(.15,1-(now-arrived)*.00027):Math.max(.14,1-time*.18),gaze);lastT=now}requestAnimationFrame(frame)}
 function go(ch){scrollBy({top:one('.arrival',ch).getBoundingClientRect().top-innerHeight*.03,behavior:'smooth'})}
 let moving=false,activeTrip;
 function toggle(ch,open){
